@@ -1,0 +1,131 @@
+name: Build Android Debug APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  build-debug-apk:
+    name: Build Gajanan Billing (Debug APK)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Run calculation self-tests
+        run: npm run test:calc
+
+      - name: Sync Capacitor Android project
+        run: npx cap sync android
+
+      - name: Setup Java JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK (API 37 + latest cmdline-tools)
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          mkdir -p "$SDK_ROOT"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "Using SDK_ROOT=$SDK_ROOT"
+
+          # Ensure an up-to-date cmdline-tools / sdkmanager is available
+          SDKMANAGER=""
+          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          elif command -v sdkmanager >/dev/null 2>&1; then
+            SDKMANAGER="$(command -v sdkmanager)"
+          elif [ -d "$SDK_ROOT/cmdline-tools" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "Bootstrapping latest Android command-line tools..."
+            TMP_ZIP="/tmp/cmdline-tools.zip"
+            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-latest.zip" -o "$TMP_ZIP" || {
+              echo "ERROR: Could not locate or download Android cmdline-tools."
+              exit 1
+            }
+            mkdir -p "$SDK_ROOT/cmdline-tools/latest"
+            unzip -q "$TMP_ZIP" -d /tmp/cmdline-extract
+            mv /tmp/cmdline-extract/cmdline-tools/* "$SDK_ROOT/cmdline-tools/latest/"
+            rm -rf "$TMP_ZIP" /tmp/cmdline-extract
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          fi
+
+          echo "Using sdkmanager: $SDKMANAGER"
+
+          # Accept licenses and upgrade cmdline-tools & platform-tools first so API 37 packages resolve
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "cmdline-tools;latest" "platform-tools"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+
+          # Resolve API 37 target package (platforms;android-37.0 vs platforms;android-37)
+          AVAILABLE="$("$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null || true)"
+          if echo "$AVAILABLE" | grep -qE 'platforms;android-37\.0(\s|\||$)'; then
+            PLATFORM_PKG="platforms;android-37.0"
+          elif echo "$AVAILABLE" | grep -qE 'platforms;android-37(\s|\||$)'; then
+            PLATFORM_PKG="platforms;android-37"
+          else
+            echo "ERROR: Neither platforms;android-37.0 nor platforms;android-37 found in SDK list."
+            echo "Available API 3x platforms:"
+            echo "$AVAILABLE" | grep 'platforms;android-3' || true
+            exit 1
+          fi
+
+          # Resolve newest build-tools 37.x (fallback to latest 36.x if 37.x is not yet listed)
+          BT_PKG="$(echo "$AVAILABLE" | grep -oE 'build-tools;37\.[0-9]+\.[0-9]+(-rc[0-9]+)?' | sort -Vu | tail -n 1 || true)"
+          if [ -z "$BT_PKG" ]; then
+            BT_PKG="$(echo "$AVAILABLE" | grep -oE 'build-tools;36\.[0-9]+\.[0-9]+' | sort -Vu | tail -n 1 || true)"
+          fi
+
+          echo "Installing SDK packages: $PLATFORM_PKG ${BT_PKG}"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "$PLATFORM_PKG" ${BT_PKG:+"$BT_PKG"}
+          echo "Installed platforms:"
+          ls -1 "$SDK_ROOT/platforms"
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare Gradle wrapper & build debug APK
+        working-directory: android
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Normalize line endings & ensure executable bit (helpful after Windows / Web UI uploads)
+          sed -i 's/\r$//' gradlew
+          chmod +x gradlew
+          ./gradlew assembleDebug --stacktrace
+
+      - name: Rename and stage APK
+        shell: bash
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk gajanan-billing-debug.apk
+          ls -lh gajanan-billing-debug.apk
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gajanan-billing-debug-apk
+          path: gajanan-billing-debug.apk
+          retention-days: 30

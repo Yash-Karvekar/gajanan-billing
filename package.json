@@ -1,0 +1,20 @@
+{
+  "name": "gajanan-billing",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Gajanan Billing offline-first fabrication billing app (Capacitor 9 Android wrapper)",
+  "scripts": {
+    "cap:sync": "npx cap sync android",
+    "test:calc": "node -e \"const fs=require('fs'),vm=require('vm');const s={console,Math,Date,Number,String,Array,Object,Boolean,RegExp,JSON,parseInt,parseFloat,isNaN,isFinite};s.window=s;vm.createContext(s);vm.runInContext(fs.readFileSync('www/js/calc.js','utf8'),s);const r=s.GajananCalc.runVerificationSuite();const p=r.filter(x=>x.ok).length;console.log(p+'/'+r.length+' passed');if(p!==r.length){console.log(r.filter(x=>!x.ok));process.exit(1);}\""
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/share": "^9.0.3",
+    "@capawesome/capacitor-pdf-generator": "^0.2.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.1"
+  }
+}
