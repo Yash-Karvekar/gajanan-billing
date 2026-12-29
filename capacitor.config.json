@@ -1,5 +1,12 @@
 {
   "appId": "com.gajanan.billing",
   "appName": "Gajanan Billing",
-  "webDir": "www"
+  "webDir": "www",
+  "plugins": {
+    "SystemBars": {
+      "style": "LIGHT",
+      "insetsHandling": "css",
+      "initialViewportFitValueHint": "cover"
+    }
+  }
 }
